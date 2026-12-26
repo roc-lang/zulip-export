@@ -1,0 +1,97 @@
+<html>
+<head><meta charset="utf-8"><title>Getting a union&#x27;s tag names from ParseTagUnionSpec · contributing · Zulip Chat Archive</title></head>
+<h2>Stream: <a href="https://roc-lang.github.io/zulip-export/stream/316715-contributing/index.html">contributing</a></h2>
+<h3>Topic: <a href="https://roc-lang.github.io/zulip-export/stream/316715-contributing/topic/Getting.20a.20union.27s.20tag.20names.20from.20ParseTagUnionSpec.html">Getting a union&#x27;s tag names from ParseTagUnionSpec</a></h3>
+
+<hr>
+
+<base href="https://roc.zulipchat.com">
+
+<head><link href="https://roc-lang.github.io/zulip-export/style.css" rel="stylesheet"></head>
+
+<a name="654826704"></a>
+<h4><a href="https://roc.zulipchat.com#narrow/stream/316715-contributing/topic/Getting%20a%20union%27s%20tag%20names%20from%20ParseTagUnionSpec/near/654826704" class="zl"><img src="https://roc-lang.github.io/zulip-export/assets/img/zulip.svg" alt="view this post on Zulip" style="width:20px;height:20px;"></a> Ben Cohen <a href="https://roc-lang.github.io/zulip-export/stream/316715-contributing/topic/Getting.20a.20union.27s.20tag.20names.20from.20ParseTagUnionSpec.html#654826704">(Dec 24 2026 at 23:10)</a>:</h4>
+<p>Hi! I'm experimenting with a <a href="https://github.com/breathe/roc-spacetime">Roc platform for SpacetimeDB</a>, and I need to enforce that there exists an 'ordering' definition for every tag in a union.  Adding this constraint makes it easy to serialize and deserialize roc types to spacetime types which use a persistent id to map to the variant structural cases ...  SpacetimeDB stores a tag as its position in that order, and existing positions can't change once there's data.</p>
+<p>Roc tags have no order of their own, so in my solution the author writes one down:</p>
+<div class="codehilite" data-code-language="roc"><pre><span></span><code>State := [Open, Waiting(U32), Closed(Str), Cancelled]
+
+states = ["Open", "Waiting", "Closed"]
+</code></pre></div>
+<p>but <code>Cancelled</code> was forgotten here -- and I can't find a way to catch that at compile time.</p>
+<p><code>ParseTagUnionSpec</code> lets a format look up a tag name it already has, but it doesn't allow to ask which tags there are ... So this code compiles in my platform but then crashes the first time the app stores a <code>Cancelled</code>.</p>
+<p>I tried adding one method to <code>Encoding.ParseTagUnionSpec</code> in Roc's builtins -- which works to achieve my goals here I think ...</p>
+<div class="codehilite" data-code-language="roc"><pre><span></span><code>tag_names : ParseTagUnionSpec(_shape, _encoding, _state, _err) -&gt; List(Str)
+</code></pre></div>
+<p>With it, the platform's format can check the union's real tags against the author's list (<code>tags</code> here is <code>states</code>):</p>
+<p><code>
+ names = Encoding.ParseTagUnionSpec.tag_names(spec)
+ for tag in names {
+     if !tags.contains(tag) {
+         return Err(bad_order(TagWithoutAPlace({ tag, tags: names })))
+     }
+ }
+ </code></p>
+<p>The platform runs this at compile time and turns the error into a <code>crash</code>, so <code>roc check</code> reports:</p>
+<div class="codehilite" data-code-language="Text only"><pre><span></span><code>Table `task`, column `state`: the tag Cancelled is missing from its union's tag order.
+</code></pre></div>
+<p>There's a working prototype in <a href="https://github.com/roc-lang/roc/compare/679ee0beaeeb24f2d22c05a714d44d072e585861...breathe:roc:parse-tag-union-spec-tag-names">a branch on my fork</a>, written with Claude Code.</p>
+<ol>
+<li>Is there already a way to do this that I've missed?</li>
+<li>If not, does something like <code>tag_names</code> make sense, or would you do it differently? <code>type_info</code> (<a href="https://github.com/roc-lang/roc/issues/14061">#14061</a>) would cover it too, so maybe the answer is to wait for that.</li>
+</ol>
+<p>I'm happy to open a PR, rework it or be directed toward something if someone has a suggestion ...</p>
+
+
+
+<a name="654946388"></a>
+<h4><a href="https://roc.zulipchat.com#narrow/stream/316715-contributing/topic/Getting%20a%20union%27s%20tag%20names%20from%20ParseTagUnionSpec/near/654946388" class="zl"><img src="https://roc-lang.github.io/zulip-export/assets/img/zulip.svg" alt="view this post on Zulip" style="width:20px;height:20px;"></a> Karakatiza <a href="https://roc-lang.github.io/zulip-export/stream/316715-contributing/topic/Getting.20a.20union.27s.20tag.20names.20from.20ParseTagUnionSpec.html#654946388">(Dec 25 2026 at 08:23)</a>:</h4>
+<p>Hi, Ben! While I can't comment on whether adding such a function fits the current Roc design, this clearly needs some kind of reflection. I would point you to the Roc compiler fork I maintain with compile-time reflection for pure expressions. Today it would let you avoid missing a tag in a list, but also introduce other improvements to your platform's syntax. So, I welcome you to consider <a href="https://github.com/breathe/roc-spacetime/issues/1">https://github.com/breathe/roc-spacetime/issues/1</a></p>
+<div class="codehilite"><pre><span></span><code>union : Code.Proxy(a)
+union = Code.proxy()
+for tag in tag_names(Code.ty_of(union)) {
+    if !tags.contains(tag) {
+        return Err(bad_order(TagWithoutAPlace(tag)))
+    }
+}
+
+# Outside the method, an ordinary function over the type's description:
+tag_names : Code.Ty -&gt; List(Str)
+tag_names = |ty| match ty {
+    TagUnion(tags) =&gt; tags.map(|tag| tag.name)
+    Named(_, _, backing) =&gt; tag_names(backing)
+    _ =&gt; []
+}
+</code></pre></div>
+
+
+
+<a name="655146835"></a>
+<h4><a href="https://roc.zulipchat.com#narrow/stream/316715-contributing/topic/Getting%20a%20union%27s%20tag%20names%20from%20ParseTagUnionSpec/near/655146835" class="zl"><img src="https://roc-lang.github.io/zulip-export/assets/img/zulip.svg" alt="view this post on Zulip" style="width:20px;height:20px;"></a> Karakatiza <a href="https://roc-lang.github.io/zulip-export/stream/316715-contributing/topic/Getting.20a.20union.27s.20tag.20names.20from.20ParseTagUnionSpec.html#655146835">(Dec 26 2026 at 00:33)</a>:</h4>
+<p>Off-topic: it looks like WebSocket is the primary transport protocol for SpacetimeDB. Instead of making it a platform you could make it a package that uses <a href="https://github.com/Karakatiza666/roc-websocket">https://github.com/Karakatiza666/roc-websocket</a> - this way, SpacetimeDB can be used with any platform that has an adapter for the roc-websocket's protocol (the client part). E.g. this is a <a href="https://github.com/Karakatiza666/roc-basic-cli-websocket">basic-cli websocket adapter</a>, and one could be built for <a href="https://github.com/Pixelsprout/rocco-engine">https://github.com/Pixelsprout/rocco-engine</a></p>
+
+
+
+<a name="655166676"></a>
+<h4><a href="https://roc.zulipchat.com#narrow/stream/316715-contributing/topic/Getting%20a%20union%27s%20tag%20names%20from%20ParseTagUnionSpec/near/655166676" class="zl"><img src="https://roc-lang.github.io/zulip-export/assets/img/zulip.svg" alt="view this post on Zulip" style="width:20px;height:20px;"></a> pixelsprout <a href="https://roc-lang.github.io/zulip-export/stream/316715-contributing/topic/Getting.20a.20union.27s.20tag.20names.20from.20ParseTagUnionSpec.html#655166676">(Dec 26 2026 at 02:07)</a>:</h4>
+<p><span class="user-mention silent" data-user-id="654587">Karakatiza</span> <a href="#narrow/channel/316715-contributing/topic/Getting.20a.20union.27s.20tag.20names.20from.20ParseTagUnionSpec/near/655146835">said</a>:</p>
+<blockquote>
+<p>Off-topic: it looks like WebSocket is the primary transport protocol for SpacetimeDB. Instead of making it a platform you could make it a package that uses <a href="https://github.com/Karakatiza666/roc-websocket">https://github.com/Karakatiza666/roc-websocket</a> - this way, SpacetimeDB can be used with any platform that has an adapter for the roc-websocket's protocol (the client part). E.g. this is a <a href="https://github.com/Karakatiza666/roc-basic-cli-websocket">basic-cli websocket adapter</a>, and one could be built for <a href="https://github.com/Pixelsprout/rocco-engine">https://github.com/Pixelsprout/rocco-engine</a></p>
+</blockquote>
+<p>rocco does currently uses websockets for communication with web builds, could probably do something with SpacetimeDB already via a Bridge connection - <a href="https://pixelsprout.dev/projects/rocco/docs/bridge#Web%20Runs">https://pixelsprout.dev/projects/rocco/docs/bridge#Web%20Runs</a></p>
+
+
+
+<a name="655172317"></a>
+<h4><a href="https://roc.zulipchat.com#narrow/stream/316715-contributing/topic/Getting%20a%20union%27s%20tag%20names%20from%20ParseTagUnionSpec/near/655172317" class="zl"><img src="https://roc-lang.github.io/zulip-export/assets/img/zulip.svg" alt="view this post on Zulip" style="width:20px;height:20px;"></a> Richard Feldman <a href="https://roc-lang.github.io/zulip-export/stream/316715-contributing/topic/Getting.20a.20union.27s.20tag.20names.20from.20ParseTagUnionSpec.html#655172317">(Dec 26 2026 at 02:40)</a>:</h4>
+<p><span class="user-mention" data-user-id="580081">@Ben Cohen</span> we've talked about this in the past, but what if we added these as auto-derived functions (similar to <code>is_eq</code> and such):</p>
+<ul>
+<li><code>.tags()</code> - returns a <code>List</code> of all the tags (without payloads), ordered in the same order as how you defined them in your source code </li>
+<li><code>.tag_names()</code> - same thing but strings instead of tags </li>
+</ul>
+<p>so you'd be able to add <code>tags : () -&gt; List(_)</code> and <code>tag_names : () -&gt; List(Str)</code> and get auto-derived versions of those functions.</p>
+<p>would that address your use case?</p>
+
+
+
+<hr><p>Last updated: Dec 26 2026 at 17:00 UTC</p>
+</html>
